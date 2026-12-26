@@ -1,0 +1,7 @@
+# Vault exports and generated files can hold passwords or account details. Never commit them.
+*.json
+!package.json
+*.csv
+*.ps1
+bitwarden-checklist*.txt
+node_modules/

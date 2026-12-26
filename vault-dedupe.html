@@ -1,0 +1,1232 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-idEOYZAHbCc/icrkzGmciE0ZLbFV+Ouc+OXBQJn3kzI='; style-src 'sha256-n9ZY+Cyy5pv/0KpLe7d1L2PE6i6Wg0gcmhneu3fu1lY='; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="light dark">
+<title>Vault Dedupe: clean up duplicate logins</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#eef1f0, #14191a);
+  --surface: light-dark(#ffffff, #1c2324);
+  --sunken: light-dark(#e3e8e6, #0f1314);
+  --line: light-dark(#cfd6d3, #323c3d);
+  --ink: light-dark(#17211f, #e6ecea);
+  --muted: light-dark(#53605c, #9daba7);
+  --keep: light-dark(#0f6b4f, #6fd1ab);
+  --remove: light-dark(#a8321f, #f2927f);
+  --remove-bg: light-dark(#fbeeeb, #2b1d1b);
+  --differs: light-dark(#fdf3d7, #2f2917);
+  --differs-ink: light-dark(#7a5300, #e8c46a);
+  --radius: 8px;
+  font: 16px/1.5 system-ui, "Segoe UI", sans-serif;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { display: flex; flex-direction: column; background: var(--bg); color: var(--ink); }
+main { flex: 1; min-height: 0; }
+h1, h2, p, ul, fieldset { margin: 0; padding: 0; border: 0; }
+h1, h2 { line-height: 1.2; text-wrap: balance; }
+h1:focus, h2:focus { outline: none; }
+footer { padding: 8px 24px; color: var(--muted); font-size: 13px; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+button, input { font: inherit; color: inherit; }
+button { min-height: 40px; padding: 7px 14px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); cursor: pointer; font-weight: 550; }
+button:hover:not(:disabled) { border-color: var(--muted); }
+button:active:not(:disabled) { transform: translateY(1px); }
+button:disabled { opacity: .45; cursor: default; }
+button.primary { background: var(--ink); border-color: var(--ink); color: var(--bg); }
+button.primary:hover:not(:disabled) { opacity: .88; }
+button.quiet { background: none; border-color: transparent; color: var(--muted); }
+button.quiet:hover:not(:disabled) { color: var(--ink); background: var(--sunken); border-color: transparent; }
+button.small { min-height: 28px; padding: 1px 8px; font-size: 13px; }
+:focus-visible { outline: 2px solid var(--keep); outline-offset: 2px; }
+
+/* start */
+main.start { display: grid; align-content: center; gap: 56px; width: min(880px, 100% - 48px); margin: 0 auto; padding: 48px 0; min-height: auto; }
+.start h1 { font-size: clamp(32px, 5vw, 48px); letter-spacing: -.025em; font-weight: 680; }
+.intro { display: grid; gap: 20px; justify-items: start; }
+.lead { max-width: 60ch; font-size: 18px; color: var(--muted); }
+.drop { display: grid; gap: 2px; place-items: center; width: 100%; padding: 52px 24px; border: 2px dashed var(--muted); border-radius: 14px; background: var(--surface); cursor: pointer; text-align: center; }
+.drop strong { font-size: 20px; }
+.drop span { color: var(--muted); }
+.drop:hover, .dragging .drop { border-color: var(--keep); background: color-mix(in srgb, var(--keep) 7%, var(--surface)); }
+.drop:has(:focus-visible) { outline: 2px solid var(--keep); outline-offset: 3px; }
+.error { padding: 10px 14px; border-radius: var(--radius); background: var(--remove-bg); color: var(--remove); }
+.facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 28px; }
+.facts h2 { font-size: 16px; margin-bottom: 6px; }
+.facts p { font-size: 15px; color: var(--muted); }
+
+/* review */
+main.review { display: flex; flex-direction: column; }
+.bar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 28px; padding: 14px 24px; border-bottom: 1px solid var(--line); background: var(--surface); }
+.bar h1 { font-size: 20px; }
+.file p { font-size: 14px; color: var(--muted); overflow-wrap: anywhere; }
+.progress { display: flex; align-items: center; gap: 10px; font-size: 14px; color: var(--muted); font-variant-numeric: tabular-nums; }
+progress { width: 140px; height: 6px; appearance: none; border: 0; border-radius: 3px; overflow: hidden; background: var(--sunken); }
+progress::-webkit-progress-bar { background: var(--sunken); }
+progress::-webkit-progress-value { background: var(--keep); }
+progress::-moz-progress-bar { background: var(--keep); }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; margin-left: auto; }
+.columns { flex: 1; min-height: 0; display: grid; grid-template-columns: 340px minmax(0, 1fr); }
+.list-pane { display: flex; flex-direction: column; gap: 12px; min-height: 0; padding: 16px 0 0; border-right: 1px solid var(--line); }
+.list-pane > :not(.list) { margin-inline: 16px; }
+.tabs { display: grid; gap: 2px; }
+.tabs button { display: flex; justify-content: space-between; min-height: 36px; padding: 4px 10px; border-color: transparent; background: none; color: var(--muted); }
+.tabs button:hover { background: var(--sunken); border-color: transparent; }
+.tabs button[aria-pressed=true] { background: var(--sunken); color: var(--ink); }
+.count { font-variant-numeric: tabular-nums; }
+input[type=search] { min-height: 40px; padding: 7px 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+input::placeholder { color: var(--muted); opacity: 1; }
+.bulk { display: grid; gap: 8px; font-size: 14px; color: var(--muted); }
+.list { flex: 1; min-height: 120px; overflow-y: auto; list-style: none; border-top: 1px solid var(--line); }
+.list li { content-visibility: auto; contain-intrinsic-size: auto 63px; border-bottom: 1px solid var(--line); }
+.list .empty { padding: 20px 16px; color: var(--muted); }
+.row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 12px; width: 100%; padding: 8px 16px; border: 0; border-radius: 0; background: none; text-align: left; font-weight: 400; }
+.row:hover { background: var(--sunken); }
+.row:active:not(:disabled) { transform: none; }
+.row:focus-visible { outline-offset: -3px; }
+.row[aria-current] { background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); }
+.row .name { font-weight: 600; }
+.row .name, .row .user { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row .user { grid-column: 1 / -1; }
+.row .tick { margin-right: 5px; color: var(--keep); font-weight: 700; }
+.row .user, .row .status { font-size: 14px; color: var(--muted); }
+
+#detail { overflow-y: auto; padding: 24px; display: flex; flex-direction: column; gap: 20px; min-width: 0; }
+#detail.nothing { align-items: center; justify-content: center; text-align: center; color: var(--muted); gap: 14px; }
+.nothing h2 { color: var(--ink); }
+.back { display: none; align-self: start; }
+.heading { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: start; gap: 12px 24px; }
+.heading h2 { font-size: 26px; letter-spacing: -.015em; overflow-wrap: anywhere; }
+.heading p { max-width: 65ch; margin-top: 4px; color: var(--muted); }
+.table-wrap { flex: none; overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+table { width: 100%; border-collapse: separate; border-spacing: 0; }
+th, td { padding: 10px 14px; text-align: left; vertical-align: top; font-weight: 400; border-top: 1px solid var(--line); }
+thead td, thead th { border-top: 0; }
+thead th { min-width: 210px; }
+tr > :first-child { position: sticky; left: 0; z-index: 1; width: 132px; min-width: 132px; background: var(--surface); border-right: 1px solid var(--line); color: var(--muted); font-size: 14px; }
+tbody td { overflow-wrap: anywhere; max-width: 420px; }
+.differs > th, .differs > td { background: var(--differs); }
+.differs > :first-child { background: var(--differs); color: var(--differs-ink); font-weight: 600; }
+thead th.removing { background: var(--remove-bg); }
+th.removing .entry-name { text-decoration: line-through; text-decoration-color: var(--remove); }
+td.removing { color: var(--muted); }
+.entry-name { display: block; margin-bottom: 8px; font-weight: 650; overflow-wrap: anywhere; }
+.choice { display: inline-flex; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg); }
+.choice label { position: relative; }
+.choice input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.choice span { display: block; padding: 5px 14px; border-radius: 7px; font-size: 14px; font-weight: 600; color: var(--muted); }
+.choice input:checked + span { background: var(--keep); color: var(--surface); }
+.choice label + label input:checked + span { background: var(--remove); }
+.choice input:focus-visible + span { outline: 2px solid var(--ink); outline-offset: 2px; }
+.choice input:disabled { cursor: default; }
+.choice input:disabled:not(:checked) + span { opacity: .45; }
+.secret { font-family: ui-monospace, Consolas, monospace; font-size: 14px; white-space: pre-wrap; }
+.secret.hidden { letter-spacing: .1em; color: var(--muted); }
+.letter { display: block; font-size: 14px; font-weight: 600; }
+.none { color: var(--muted); opacity: .75; }
+.outcome { display: grid; gap: 14px; }
+.effect { display: grid; gap: 6px; }
+.effect fieldset { display: flex; flex-wrap: wrap; gap: 4px 20px; }
+.effect legend { float: left; margin-right: 4px; padding: 0; color: var(--muted); }
+.effect label { display: inline-flex; align-items: center; gap: 7px; min-height: 28px; }
+.effect input { width: 17px; height: 17px; margin: 0; accent-color: var(--keep); }
+.lost { color: var(--remove); font-weight: 600; }
+.decide { position: sticky; bottom: -24px; display: flex; flex-wrap: wrap; gap: 8px; margin: auto -24px -24px; padding: 14px 24px; border-top: 1px solid var(--line); background: var(--bg); z-index: 2; }
+
+/* finish */
+main.finish { overflow-y: auto; }
+.result { display: grid; gap: 20px; width: min(980px, 100% - 48px); margin: 32px auto; }
+.result .lead { font-size: 26px; font-weight: 650; color: var(--ink); letter-spacing: -.015em; }
+.note { color: var(--muted); max-width: 75ch; }
+.options { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 20px; }
+.options section { display: flex; flex-direction: column; align-items: start; gap: 12px; padding: 24px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.options h2 { font-size: 20px; }
+.options ul { display: grid; gap: 6px; padding-left: 20px; }
+p.small { font-size: 14px; color: var(--muted); }
+
+@media (max-width: 860px) {
+  .bar { padding: 12px 16px; }
+  .actions { margin-left: 0; }
+  .columns { grid-template-columns: minmax(0, 1fr); }
+  .list-pane { border-right: 0; }
+  .review:not(.show-detail) #detail, .review.show-detail .list-pane { display: none; }
+  .back { display: block; }
+  #detail { padding: 16px; }
+  .decide { bottom: -16px; margin: auto -16px -16px; padding: 12px 16px; }
+  tr > :first-child { width: 104px; min-width: 104px; padding-inline: 10px; }
+  thead th { min-width: 180px; }
+}
+@media (prefers-reduced-motion: reduce) { button:active:not(:disabled) { transform: none; } }
+</style>
+</head>
+<body>
+<main></main>
+<footer>Vault Dedupe is unofficial and isn't connected to Bitwarden, Inc.</footer>
+<p id="live" class="visually-hidden" role="status"></p>
+<noscript>This page needs JavaScript to compare the entries.</noscript>
+<script type="module">
+// Pure logic: no DOM, no network, no storage. See SPEC.md.
+
+class VaultError extends Error {}
+
+const SECOND_LEVEL = new Set(["ac", "co", "com", "edu", "gov", "net", "org"]);
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const LABELS = {
+  password: "password",
+  username: "username",
+  totp: "authenticator code",
+  passkeys: "passkey",
+  notes: "notes",
+  fields: "custom fields",
+  history: "password history",
+  addresses: "website address",
+  folder: "folder",
+  favorite: "favourite mark",
+  reprompt: "master password re-prompt",
+  owner: "organization or collection",
+};
+
+const fold = (text) => text.toLowerCase();
+
+/** Compares JSON values without caring about property order. */
+function canonical(value) {
+  if (Array.isArray(value)) return `[${value.map(canonical).join()}]`;
+  if (value && typeof value === "object") {
+    return `{${Object.keys(value).sort().map((k) => `${JSON.stringify(k)}:${canonical(value[k])}`).join()}}`;
+  }
+  return JSON.stringify(value) ?? "null";
+}
+
+// ---------- reading ----------
+
+function hostOf(uri) {
+  const text = String(uri ?? "").trim();
+  if (!text) return "";
+  const [, scheme, rest] = /^(?:([a-z][a-z0-9+.-]*):\/\/)?(.*)$/is.exec(text);
+  // Authority only, without any embedded login. Done by hand so malformed addresses are safe too.
+  let host = rest.split(/[/?#\\]/)[0];
+  host = host.slice(host.lastIndexOf("@") + 1).toLowerCase();
+  const type = (scheme ?? "https").toLowerCase();
+  if (type === "android" || type === "androidapp") return host ? `app:${host}` : "";
+  if (/^[^[]*:(?!\d*$)/.test(host)) return ""; // not a port, so possibly part of a login: "user:pa/ss@site"
+  host = host.replace(/:(80|443)?$/, "").replace(/\.(?=:|$)/, "").replace(/^www\.(?=.)/, "");
+  return host;
+}
+
+function mainDomain(host) {
+  if (/^(app|name):/.test(host) || /^[\d.]+(:\d+)?$/.test(host) || host.startsWith("[")) return host;
+  const labels = host.replace(/:\d+$/, "").split(".");
+  const country = labels.length > 2 && labels.at(-1).length === 2 && SECOND_LEVEL.has(labels.at(-2));
+  return labels.slice(country ? -3 : -2).join(".");
+}
+
+function parseExport(text) {
+  let data;
+  try {
+    data = JSON.parse(String(text).replace(/^\uFEFF/, ""));
+  } catch {
+    throw new VaultError("This isn't a JSON file. In Bitwarden, choose the .json format when you export.");
+  }
+  if (data?.encrypted) {
+    throw new VaultError("This export is encrypted. Export again and choose plain .json, not .json (Encrypted).");
+  }
+  if (!Array.isArray(data?.items)) {
+    throw new VaultError("This doesn't look like a Bitwarden export: it has no list of items.");
+  }
+  const folders = new Map((Array.isArray(data.folders) ? data.folders : []).map((f) => [f?.id, String(f?.name ?? "")]));
+  const logins = [];
+  data.items.forEach((item, uid) => {
+    if (item?.type === 1 && !item.deletedDate) logins.push(readLogin(item, uid, folders));
+  });
+  return { data, logins, folders };
+}
+
+function readLogin(item, uid, folders) {
+  const login = item.login ?? {};
+  const uris = (login.uris ?? []).filter((u) => u?.uri);
+  return {
+    uid,
+    id: item.id ?? "",
+    name: String(item.name ?? ""),
+    username: String(login.username ?? "").trim(),
+    password: String(login.password ?? ""),
+    uris,
+    hosts: [...new Set(uris.map((u) => hostOf(u.uri)).filter(Boolean))],
+    totp: login.totp ?? "",
+    passkeys: login.fido2Credentials ?? [],
+    notes: String(item.notes ?? "").trim(),
+    fields: item.fields ?? [],
+    history: item.passwordHistory ?? [],
+    folderId: item.folderId ?? "",
+    folder: folders.get(item.folderId) ?? "",
+    organizationId: item.organizationId ?? "",
+    collections: [...(item.collectionIds ?? [])].sort(),
+    favorite: Boolean(item.favorite),
+    reprompt: Boolean(item.reprompt),
+    archived: Boolean(item.archivedDate),
+    changed: item.revisionDate ?? item.creationDate ?? "",
+    created: item.creationDate ?? "",
+  };
+}
+
+// ---------- matching ----------
+
+/** Hosts, or the name for logins without any address. */
+const placesOf = (x) => (x.hosts.length ? x.hosts : [`name:${fold(x.name.trim())}`]);
+const sameUser = (a, b) => fold(a.username) === fold(b.username);
+const sharesPlace = (a, b) => placesOf(a).some((p) => placesOf(b).includes(p));
+
+const RANKING = [
+  (x) => !x.archived,
+  (x) => x.passkeys.length > 0,
+  (x) => x.totp !== "",
+  (x) => x.fields.length > 0,
+  (x) => x.notes !== "",
+  (x) => x.history.length > 0,
+  (x) => x.hosts.length,
+  (x) => x.folderId !== "",
+  (x) => x.name.trim() !== "" && !x.hosts.includes(hostOf(x.name)), // "Home router" rather than "192.168.1.1"
+  (x) => Date.parse(x.changed) || 0,
+];
+
+function byRank(a, b) {
+  for (const score of RANKING) {
+    const difference = Number(score(b)) - Number(score(a));
+    if (difference) return difference;
+  }
+  return a.uid - b.uid;
+}
+
+function analyse(vault) {
+  const { logins } = vault;
+  const parent = logins.map((_, i) => i);
+  const find = (i) => {
+    while (parent[i] !== i) i = parent[i] = parent[parent[i]];
+    return i;
+  };
+  const link = (i, j) => { parent[find(i)] = find(j); };
+
+  const accounts = new Map(); // place + username -> first index
+  const passwords = new Map(); // main domain + password -> username -> first index
+  logins.forEach((x, i) => {
+    for (const place of placesOf(x)) {
+      const key = JSON.stringify([place, fold(x.username)]);
+      accounts.has(key) ? link(i, accounts.get(key)) : accounts.set(key, i);
+    }
+    if (!x.password) return;
+    for (const domain of new Set(placesOf(x).map(mainDomain))) {
+      const key = JSON.stringify([domain, x.password]);
+      if (!passwords.has(key)) passwords.set(key, new Map());
+      const users = passwords.get(key);
+      const user = fold(x.username);
+      users.has(user) ? link(i, users.get(user)) : users.set(user, i);
+    }
+  });
+  // A login without a username goes with every login that has the same domain and password.
+  for (const users of passwords.values()) {
+    if (users.has("")) for (const i of users.values()) link(i, users.get(""));
+  }
+
+  const clusters = new Map();
+  logins.forEach((x, i) => {
+    const root = find(i);
+    clusters.has(root) ? clusters.get(root).push(x) : clusters.set(root, [x]);
+  });
+  return [...clusters.values()]
+    .filter((members) => members.length > 1)
+    .map((members) => {
+      const id = `g${Math.min(...members.map((x) => x.uid))}`;
+      members.sort(byRank);
+      return { id, kind: kindOf(members), members };
+    });
+}
+
+function kindOf(members) {
+  const { remove, carry } = suggest({ members });
+  if (remove.length === members.length - 1 && !Object.keys(carry).length) return "exact";
+  return new Set(members.map((x) => x.password)).size > 1 ? "passwords" : "possible";
+}
+
+// ---------- comparing ----------
+
+const missing = (from, inside) => {
+  const known = new Set(inside.map(canonical));
+  return from.filter((value) => !known.has(canonical(value)));
+};
+const addressKey = (u) => canonical([u.uri, u.match ?? null]);
+
+function losses(removed, kept) {
+  const found = [];
+  const add = (key, canCarry) => found.push({ key, label: LABELS[key], canCarry });
+
+  if (removed.password && removed.password !== kept.password) add("password", !kept.password);
+  if (removed.username && !sameUser(removed, kept)) add("username", !kept.username);
+  if (removed.totp && removed.totp !== kept.totp) add("totp", !kept.totp);
+  if (missing(removed.passkeys, kept.passkeys).length) add("passkeys", !kept.passkeys.length);
+  if (removed.notes && removed.notes !== kept.notes) add("notes", true);
+  if (missing(removed.fields, kept.fields).length) add("fields", true);
+  if (missing(removed.history, kept.history).length) add("history", true);
+  if (missingAddresses(removed, kept).length) add("addresses", true);
+  if (removed.folderId && !kept.folderId) add("folder", true);
+  if (removed.favorite && !kept.favorite) add("favorite", true);
+  if (removed.reprompt && !kept.reprompt) add("reprompt", true);
+  if (removed.organizationId !== kept.organizationId || canonical(removed.collections) !== canonical(kept.collections)) {
+    add("owner", false);
+  }
+  return found;
+}
+
+function missingAddresses(removed, kept) {
+  const known = new Set(kept.uris.map(addressKey));
+  return removed.uris.filter((u) => {
+    const host = hostOf(u.uri);
+    if (u.match != null) return !known.has(addressKey(u));
+    return host ? !kept.hosts.includes(host) : !known.has(addressKey(u));
+  });
+}
+
+function targetFor(removed, keptList) {
+  const closeness = (x) => [
+    removed.password !== "" && x.password === removed.password,
+    sameUser(x, removed),
+    sharesPlace(x, removed),
+    x.password === removed.password, // both empty: same twin that suggest() compared it with
+  ].map(Number);
+  return [...keptList].sort((a, b) => {
+    const [p, q] = [closeness(a), closeness(b)];
+    for (let i = 0; i < p.length; i++) if (p[i] !== q[i]) return q[i] - p[i];
+    return byRank(a, b);
+  })[0];
+}
+
+/** The kept login as it will be once the given values are copied into it. Keys must be carriable. */
+function absorb(kept, removed, keys) {
+  const after = { ...kept };
+  for (const key of keys) {
+    if (["password", "username", "totp", "passkeys", "favorite", "reprompt"].includes(key)) after[key] = removed[key];
+    if (key === "notes") after.notes = kept.notes ? `${kept.notes}\n\n${removed.notes}` : removed.notes;
+    if (key === "fields" || key === "history") after[key] = [...kept[key], ...missing(removed[key], kept[key])];
+    if (key === "addresses") {
+      after.uris = [...kept.uris, ...missingAddresses(removed, kept)];
+      after.hosts = [...new Set(after.uris.map((u) => hostOf(u.uri)).filter(Boolean))];
+    }
+    if (key === "folder") Object.assign(after, { folderId: removed.folderId, folder: removed.folder });
+  }
+  return after;
+}
+
+/**
+ * What each removal means, in the order they are applied. Losses are measured against the kept login
+ * including what earlier copies already put there, so two copies can't both claim one empty slot.
+ */
+function outcomes(members, remove, isSkipped = () => false) {
+  const kept = members.filter((x) => !remove.includes(x.uid));
+  const current = new Map(kept.map((x) => [x.uid, x]));
+  return members.filter((x) => remove.includes(x.uid)).sort(byRank).map((removed) => {
+    const target = targetFor(removed, kept);
+    const lost = target ? losses(removed, current.get(target.uid)) : [];
+    const carry = lost.filter((l) => l.canCarry && !isSkipped(removed.uid, l.key)).map((l) => l.key);
+    if (target) current.set(target.uid, absorb(current.get(target.uid), removed, carry));
+    return { removed, target, lost, carry };
+  });
+}
+
+function suggest(group) {
+  const kept = [];
+  const current = new Map(); // uid -> kept login including what is copied into it
+  const remove = [];
+  const carry = {};
+  for (const x of [...group.members].sort(byRank)) {
+    const twins = kept.filter((k) => sameUser(k, x) && k.password === x.password && sharesPlace(k, x));
+    const twin = twins.length && (x.username || x.password) ? targetFor(x, twins) : null;
+    const lost = twin ? losses(x, current.get(twin.uid)) : [];
+    if (!twin || lost.some((l) => !l.canCarry)) {
+      kept.push(x);
+      current.set(x.uid, x);
+      continue;
+    }
+    remove.push(x.uid);
+    if (!lost.length) continue;
+    carry[x.uid] = lost.map((l) => l.key);
+    current.set(twin.uid, absorb(current.get(twin.uid), x, carry[x.uid]));
+  }
+  return { remove, carry };
+}
+
+// ---------- output ----------
+
+/** Each removal with the login it merges into, checked so nothing is removed without a survivor. */
+function removals(vault, decisions) {
+  const byUid = new Map(vault.logins.map((x) => [x.uid, x]));
+  const gone = new Set(decisions.flatMap((d) => d.remove));
+  return decisions.flatMap(({ remove, carry = {}, members }) => {
+    if (!remove.length) return [];
+    if (remove.some((uid) => !byUid.has(uid))) throw new VaultError("An entry marked for removal isn't a login in this export.");
+    const kept = (members ?? []).filter((uid) => !gone.has(uid) && byUid.has(uid)).map((uid) => byUid.get(uid));
+    if (!kept.length) throw new VaultError("At least one entry in each group has to stay.");
+    return remove
+      .map((uid) => byUid.get(uid))
+      .sort(byRank)
+      .map((removed) => ({ removed, target: targetFor(removed, kept), carry: carry[removed.uid] ?? [] }));
+  });
+}
+
+function applyDecisions(vault, decisions) {
+  const steps = removals(vault, decisions);
+  const data = structuredClone(vault.data);
+  const edited = new Set();
+  for (const { removed, target, carry } of steps) {
+    if (merge(data.items[removed.uid], data.items[target.uid], carry)) edited.add(target);
+  }
+  const gone = new Set(steps.map((s) => s.removed.uid));
+  data.items = data.items.filter((_, uid) => !gone.has(uid));
+  if (data.items.length !== vault.data.items.length - gone.size) throw new VaultError("Item count check failed. Nothing was exported.");
+  return { data, removed: steps.map((s) => s.removed), edited: [...edited] };
+}
+
+/** Copies the chosen values from one raw item into another. Returns whether anything changed. */
+function merge(from, to, keys) {
+  const source = readLogin(from, 0, new Map());
+  const current = readLogin(to, 0, new Map());
+  const possible = new Set(losses(source, current).filter((l) => l.canCarry).map((l) => l.key));
+  let changed = false;
+  for (const key of keys) {
+    if (!possible.has(key)) continue; // already there, or the slot was filled by a better copy
+    changed = true;
+    to.login ??= {};
+    if (key === "password") to.login.password = from.login.password;
+    if (key === "username") to.login.username = from.login.username;
+    if (key === "totp") to.login.totp = from.login.totp;
+    if (key === "passkeys") to.login.fido2Credentials = from.login.fido2Credentials;
+    if (key === "notes") to.notes = current.notes ? `${to.notes}\n\n${from.notes}` : from.notes;
+    if (key === "fields") to.fields = [...current.fields, ...missing(source.fields, current.fields)];
+    if (key === "history") to.passwordHistory = [...current.history, ...missing(source.history, current.history)];
+    if (key === "addresses") to.login.uris = [...(to.login.uris ?? []), ...missingAddresses(source, current)];
+    if (key === "folder") to.folderId = from.folderId;
+    if (key === "favorite") to.favorite = true;
+    if (key === "reprompt") to.reprompt = from.reprompt;
+  }
+  return changed;
+}
+
+/** Whether the script may touch this entry: a personal one with a usable ID and date. */
+const scriptable = (x) => UUID.test(x.id) && !Number.isNaN(Date.parse(x.changed)) && !x.organizationId;
+const stamp = (x) => ({ id: x.id.toLowerCase(), changed: new Date(x.changed).toISOString() });
+
+function buildPlan(vault, decisions) {
+  const automatic = [];
+  const manual = [];
+  const scripted = [];
+  const sets = new Map(); // uid of the kept login -> its copies, and the login as it will be after them
+  for (const { removed, target, carry } of removals(vault, decisions)) {
+    const useful = losses(removed, target).filter((l) => l.canCarry && carry.includes(l.key)).map((l) => l.key);
+    const waiting = sets.get(target.uid); // an earlier duplicate may already bring this one's addresses
+    const covered = !useful.length && waiting && missingAddresses(removed, target).length && !missingAddresses(removed, waiting.after).length;
+    const entry = { removed, target, carry: useful };
+    if (!useful.length && !covered && scriptable(removed)) {
+      automatic.push(stamp(removed));
+      scripted.push({ ...entry, reason: "Nothing to copy" });
+    } else if ((covered || useful.join() === "addresses") && scriptable(removed) && scriptable(target) && !target.passkeys.length && !target.archived) {
+      if (!sets.has(target.uid)) sets.set(target.uid, { copy: { ...stamp(target), from: [] }, after: target });
+      const set = sets.get(target.uid);
+      const raw = vault.data.items[removed.uid].login.uris;
+      set.copy.from.push({ ...stamp(removed), uris: missingAddresses(removed, set.after).map((u) => raw.indexOf(u)), total: raw.length });
+      set.after = absorb(set.after, removed, ["addresses"]);
+      scripted.push({ ...entry, reason: covered ? "Nothing to copy" : "Copy the website address first" });
+    } else {
+      let reason = "The export has no usable ID or date for it";
+      if (useful.length) reason = "Copy details first";
+      else if (removed.organizationId) reason = "Belongs to an organization";
+      manual.push({ ...entry, reason });
+    }
+  }
+  return { automatic, copies: [...sets.values()].map((s) => s.copy), manual, scripted };
+}
+
+function makeScript(automatic, copies = []) {
+  const refuse = () => { throw new VaultError("Unexpected ID, date or number in the deletion list."); };
+  const id = (value) => (typeof value === "string" && UUID.test(value) ? `'${value}'` : refuse());
+  const date = (value) => (Number.isNaN(Date.parse(value)) ? refuse() : `'${new Date(value).toISOString()}'`);
+  const number = (value) => (Number.isSafeInteger(value) && value >= 0 ? String(value) : refuse());
+
+  const list = (value) => (Array.isArray(value) ? value : refuse());
+
+  const rows = list(automatic).map((x) => `  ${id(x.id)} = ${date(x.changed)}`);
+  const sets = list(copies).map((x) => `  @{ Id = ${id(x.id)}; Changed = ${date(x.changed)}; From = @(
+${list(x.from).map((f) => `    @{ Id = ${id(f.id)}; Changed = ${date(f.changed)}; Uris = @(${list(f.uris).map(number).join(", ")}); Total = ${number(f.total)} }`).join("\n")}
+  ) }`);
+  const total = rows.length + copies.reduce((n, x) => n + x.from.length, 0);
+  return `${sets.length ? "#Requires -Version 7.0\n" : ""}# Moves ${total} duplicate logins to the Bitwarden trash, using the Bitwarden CLI (bw).
+${sets.length ? `# Before that, copies website addresses into ${sets.length} of the logins that stay.\n` : ""}# Without -Apply it only shows what it would do. Items stay in the trash for 30 days.
+param([switch]$Apply)
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+
+# Item ID = when it was last changed, according to the export
+$items = [ordered]@{
+${rows.join("\n")}
+}
+
+if (-not (Get-Command bw -ErrorAction SilentlyContinue)) { throw 'The Bitwarden CLI (bw) is not installed.' }
+$status = (bw status | ConvertFrom-Json).status
+if ($status -ne 'unlocked') { throw "The vault is $status. Run bw login or bw unlock first, and set BW_SESSION." }
+bw sync | Out-Null
+if ($LASTEXITCODE -ne 0) { throw 'Could not sync the vault.' }
+
+$live = @{}
+$listed = (bw list items) -join "\`n"
+if ($LASTEXITCODE -ne 0) { throw 'Could not read the vault.' }
+foreach ($entry in ($listed | ConvertFrom-Json)) { $live[[string]$entry.id] = $entry }
+if ($live.Count -eq 0) { throw 'Could not read the vault.' }
+
+function Get-Label($id) { "$($live[$id].name) ($($live[$id].login.username))" }
+
+# Says why an entry can't be touched, or nothing when it can
+function Get-Problem($id, $expected, [switch]$Stays) {
+  $entry = $live[$id]
+  if (-not $entry) { return "$id is no longer in the vault" }
+  $changed = ([datetimeoffset]$entry.revisionDate).UtcDateTime.ToString('yyyy-MM-ddTHH:mm:ss', [cultureinfo]::InvariantCulture)
+  if ($changed -ne $expected.Substring(0, 19)) { return "$(Get-Label $id) was changed after the export" }
+  if (-not $Stays -and @($entry.attachments | Where-Object { $_ }).Count) { return "$(Get-Label $id) has file attachments" }
+}
+
+$done = 0; $skipped = 0; $updated = 0
+function Remove-Entry($id) {
+  $label = Get-Label $id
+  if (-not $Apply) { Write-Host "WOULD MOVE TO TRASH  $label"; $script:done++; return }
+  bw delete item $id | Out-Null
+  if ($LASTEXITCODE -ne 0) { throw "Stopped: could not delete $label. $done moved so far." }
+  Write-Host "TRASHED $label"; $script:done++
+}
+${sets.length ? copyPart(sets) : ""}
+foreach ($id in $items.Keys) {
+  $problem = Get-Problem $id $items[$id]
+  if ($problem) { Write-Host "SKIP    $problem"; $skipped++; continue }
+  Remove-Entry $id
+}
+if ($Apply) { Write-Host "Moved $done to the trash, ${sets.length ? "updated $updated, " : ""}skipped $skipped." }
+else { Write-Host "Dry run: $done would be moved, ${sets.length ? "$updated updated, " : ""}$skipped skipped. Add -Apply to do it." }
+`;
+}
+
+/** The part of the script that edits logins. JsonNode keeps every value as it is; ConvertFrom-Json would turn date-like text into dates. */
+const copyPart = (sets) => `
+# Logins that stay, and the duplicates whose addresses (by position) they get first
+$copies = @(
+${sets.join("\n")}
+)
+$OutputEncoding = [Text.Encoding]::ASCII # only base64 is ever sent to bw
+$nodes = @{}
+foreach ($node in [Text.Json.Nodes.JsonNode]::Parse($listed)) { $nodes[[string]$node['id']] = $node }
+
+# Everything that has to be right after an edit, as one text
+function Get-Print($node) {
+  $values = foreach ($key in 'name', 'notes', 'folderId', 'favorite', 'reprompt', 'fields') { , $node[$key] }
+  $values += foreach ($key in 'username', 'password', 'totp') { , $node['login'][$key] }
+  $texts = foreach ($value in $values) { if ($null -eq $value) { '' } else { $value.ToJsonString() -replace '^(""|\\[\\])$', '' } }
+  $uris = foreach ($uri in $node['login']['uris']) { "$($uri['uri']) $($uri['match'])" }
+  (@($texts) + @($uris)) -join "\`n"
+}
+
+foreach ($set in $copies) {
+  $problems = @(Get-Problem $set.Id $set.Changed -Stays) + @(foreach ($from in $set.From) {
+    $problem = Get-Problem $from.Id $from.Changed
+    if ($problem) { $problem }
+    elseif (@($live[$from.Id].login.uris | Where-Object { $null -ne $_ }).Count -ne $from.Total) { "$(Get-Label $from.Id) has other addresses than in the export" }
+  }) | Where-Object { $_ }
+  if ($problems) {
+    foreach ($from in $set.From) { Write-Host "SKIP    $(if ($live[$from.Id]) { Get-Label $from.Id } else { $from.Id }): $($problems -join '; ')"; $skipped++ }
+    continue
+  }
+  $label = Get-Label $set.Id
+  $new = [Collections.Generic.List[string]]::new()
+  foreach ($from in $set.From) { foreach ($i in $from.Uris) { $new.Add($nodes[$from.Id]['login']['uris'][$i].ToJsonString()) } }
+  foreach ($json in $new) {
+    $address = "$([Text.Json.Nodes.JsonNode]::Parse($json)['uri'])" -replace '//[^/]*@', '//'
+    Write-Host "$(if ($Apply) { 'COPYING' } else { 'WOULD COPY' })  $address  ->  $label"
+  }
+  if ($Apply) {
+    $text = (bw get item $set.Id) -join "\`n"
+    if ($LASTEXITCODE -ne 0) { throw "Stopped: could not read $label. Nothing was changed in it." }
+    $kept = [Text.Json.Nodes.JsonNode]::Parse($text)
+    if ($null -eq $kept['login']['uris']) { $kept['login']['uris'] = [Text.Json.Nodes.JsonArray]::new() }
+    foreach ($json in $new) { $kept['login']['uris'].Add([Text.Json.Nodes.JsonNode]::Parse($json)) }
+    [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($kept.ToJsonString())) | bw edit item $set.Id | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "Stopped: could not update $label. Its duplicates were not deleted." }
+    $text = (bw get item $set.Id) -join "\`n"
+    if ($LASTEXITCODE -ne 0) { throw "Stopped: could not check $label after updating it. Its duplicates were not deleted." }
+    if ((Get-Print ([Text.Json.Nodes.JsonNode]::Parse($text))) -cne (Get-Print $kept)) {
+      throw "Stopped: $label isn't as expected after updating it. Check it in Bitwarden. Its duplicates were not deleted."
+    }
+  }
+  $updated++
+  foreach ($from in $set.From) { Remove-Entry $from.Id }
+}
+`;
+
+const oneLine = (text) => String(text).replace(/[\p{C}\p{Z}]+/gu, " ").trim();
+const describe = (x) =>
+  [oneLine(x.name) || "(no name)", oneLine(x.username) || "(no username)", oneLine(x.hosts.join(", ")) || "(no website)"].join(" | ");
+
+function makeChecklist({ manual, scripted = [] }) {
+  const lines = ["VAULT DEDUPE CHECKLIST", "Entries are shown as: name | username | website", ""];
+  let number = 0;
+  const list = (heading, entries) => {
+    lines.push(heading, "");
+    for (const { removed, target, carry, reason } of entries) {
+      const byHand = carry.filter((key) => key !== "history" && key !== "passkeys");
+      lines.push(
+        `[ ] ${++number}. ${reason}`,
+        `    Keep:   ${describe(target)}${target.changed ? ` | changed ${target.changed.slice(0, 10)}` : ""}`,
+        `    Delete: ${describe(removed)}${removed.changed ? ` | changed ${removed.changed.slice(0, 10)}` : ""}`,
+      );
+      if (byHand.length) lines.push(`    First copy to the kept entry: ${byHand.map((key) => LABELS[key]).join(", ")}`);
+      if (carry.includes("passkeys")) lines.push("    WARNING: a passkey can't be copied by hand. Keep the entry that has it, or create a new passkey first.");
+      if (carry.includes("history")) lines.push("    Note: password history can't be copied by hand and will be gone with the deleted entry.");
+      lines.push("");
+    }
+  };
+  if (manual.length) list(`TO DO BY HAND (${manual.length})`, manual);
+  else lines.push("Nothing needs to be done by hand if you use the script.", "");
+  if (scripted.length) list(`DONE BY THE SCRIPT (${scripted.length}): skip these if you run it`, scripted);
+  return lines.join("\n");
+}
+
+
+const KINDS = {
+  exact: { tab: "Exact copies", empty: "No exact copies left to review." },
+  passwords: { tab: "Different passwords", empty: "No entries with different passwords left to review.", keepsDecided: true },
+  possible: { tab: "Possible duplicates", empty: "No possible duplicates left to review.", keepsDecided: true },
+  done: { tab: "Decided", empty: "Nothing decided yet." },
+};
+
+const main = document.querySelector("main");
+const live = document.querySelector("#live");
+let state = null; // null means no file is open
+let view = "review";
+let narrowDetail = false;
+
+// ---------- small helpers ----------
+
+/** Builds an element. Text always goes in as text nodes, never as HTML. */
+function h(tag, props = {}, ...children) {
+  const el = document.createElement(tag);
+  for (const [name, value] of Object.entries(props)) {
+    if (value === false || value == null) continue;
+    if (name.startsWith("on")) el.addEventListener(name.slice(2), value);
+    else if (name in el && typeof value === "boolean") el[name] = value;
+    else el.setAttribute(name, value === true ? "" : value);
+  }
+  el.append(...children.flat(3).filter((c) => c != null && c !== false));
+  return el;
+}
+
+const count = (n, one, many = `${one}s`) => `${n.toLocaleString("en")} ${n === 1 ? one : many}`;
+const say = (text) => { live.textContent = text; };
+const title = (x) => x.name.trim() || x.hosts[0] || "(no name)";
+const day = (iso) => (Number.isNaN(Date.parse(iso)) ? "" : new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }));
+const hostText = (x) => x.hosts.map((host) => host.replace(/^app:/, "app ")).join(", ");
+
+function download(name, text, type) {
+  const url = URL.createObjectURL(new Blob([text], { type }));
+  h("a", { href: url, download: name }).click();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  state.saved = true;
+  say(`${name} downloaded.`);
+}
+
+// ---------- state ----------
+
+function open(text, fileName) {
+  try {
+    const vault = parseExport(text);
+    const groups = analyse(vault);
+    const drafts = new Map(groups.map((g) => [g.id, { remove: new Set(suggest(g).remove), skip: new Set() }]));
+    state = { vault, fileName, groups, drafts, done: new Map(), undo: [], tab: "exact", query: "", current: null, revealed: false, saved: true };
+    state.tab = ["exact", "passwords", "possible"].find((k) => pending(k).length) ?? "exact";
+    state.current = visible()[0]?.id ?? null;
+    view = "review";
+    narrowDetail = false;
+    render();
+    main.querySelector("h1")?.focus();
+  } catch (error) {
+    if (!(error instanceof VaultError)) throw error;
+    renderStart(error.message);
+  }
+}
+
+const pending = (kind) => state.groups.filter((g) => g.kind === kind && !state.done.has(g.id));
+const inTab = (tab) => {
+  if (tab === "done") return state.groups.filter((g) => state.done.has(g.id));
+  return KINDS[tab].keepsDecided ? state.groups.filter((g) => g.kind === tab) : pending(tab);
+};
+const undecided = (groups) => groups.filter((g) => !state.done.has(g.id));
+/** The group to open first: the next one to decide, or simply the first in the Decided tab. */
+const firstOf = (groups) => (state.tab === "done" ? groups : undecided(groups))[0]?.id ?? null;
+
+function visible() {
+  const words = state.query.toLowerCase().split(/\s+/).filter(Boolean);
+  return inTab(state.tab).filter((g) => {
+    const text = g.members.map((x) => `${x.name} ${x.username} ${x.hosts.join(" ")}`).join(" ").toLowerCase();
+    return words.every((word) => text.includes(word));
+  });
+}
+
+/** Everything that follows from a draft: who stays, what merges where, what is lost. */
+function outcome(group, draft = state.drafts.get(group.id)) {
+  const kept = group.members.filter((x) => !draft.remove.has(x.uid));
+  const removed = outcomes(group.members, [...draft.remove], (uid, key) => draft.skip.has(`${uid}:${key}`));
+  return { kept, removed: removed.map(({ removed: login, ...rest }) => ({ login, ...rest })) };
+}
+
+function decisionOf(group) {
+  const { removed } = outcome(group);
+  return {
+    members: group.members.map((x) => x.uid),
+    remove: removed.map((r) => r.login.uid),
+    carry: Object.fromEntries(removed.filter((r) => r.carry.length).map((r) => [r.login.uid, r.carry])),
+  };
+}
+
+const decisions = () => [...state.done.values()];
+
+function remember(ids) {
+  state.undo.push(ids.map((id) => {
+    const draft = state.drafts.get(id);
+    return { id, done: state.done.get(id), draft: { remove: new Set(draft.remove), skip: new Set(draft.skip) } };
+  }));
+  state.saved = false;
+}
+
+function decide(groups, message) {
+  const before = visible();
+  const index = before.findIndex((g) => g.id === state.current);
+  remember(groups.map((g) => g.id));
+  for (const g of groups) state.done.set(g.id, decisionOf(g));
+  const after = undecided(visible());
+  const next = before.slice(index + 1).find((g) => after.includes(g)) ?? after[0];
+  state.current = next?.id ?? null;
+  say(message);
+  render();
+  focusReview();
+}
+
+function undo() {
+  const step = state?.undo.pop();
+  if (!step) return;
+  for (const { id, done, draft } of step) {
+    done ? state.done.set(id, done) : state.done.delete(id);
+    state.drafts.set(id, draft);
+  }
+  const group = state.groups.find((g) => g.id === step[0].id);
+  view = "review";
+  state.query = "";
+  state.tab = state.done.has(group.id) && !KINDS[group.kind].keepsDecided ? "done" : group.kind;
+  state.current = group.id;
+  state.saved = false;
+  say("Undone.");
+  render();
+  showCurrentRow();
+}
+
+function reopen(group) {
+  remember([group.id]);
+  state.done.delete(group.id);
+  state.tab = group.kind;
+  say("Moved back to review.");
+  render();
+  focusReview();
+}
+
+const showCurrentRow = () => main.querySelector(".row[aria-current]")?.scrollIntoView({ block: "nearest" });
+
+function focusReview() {
+  showCurrentRow();
+  const heading = main.querySelector("#detail h2");
+  (heading?.checkVisibility() ? heading : main.querySelector("h1")).focus({ preventScroll: true });
+}
+
+// ---------- rendering ----------
+
+function render() {
+  if (!state) return renderStart();
+  const focused = document.activeElement?.getAttribute("data-key");
+  // Redrawing replaces every element, so note how far each part was scrolled. A different group starts at the top.
+  const scrolled = [".list", "#detail[data-group]", "#detail[data-group] .table-wrap"].map((selector) => {
+    const el = main.querySelector(selector);
+    return el && { selector, group: el.closest("#detail")?.dataset.group, top: el.scrollTop, left: el.scrollLeft };
+  });
+  const caret = document.activeElement?.selectionStart;
+  main.className = view === "finish" ? "finish" : `review${narrowDetail ? " show-detail" : ""}`;
+  main.replaceChildren(...(view === "finish" ? [topBar(), finishView()] : [topBar(), h("div", { class: "columns" }, listPane(), detailPane())]));
+  for (const { selector, group, top, left } of scrolled.filter(Boolean)) {
+    const el = main.querySelector(selector);
+    if (el && el.closest("#detail")?.dataset.group === group) Object.assign(el, { scrollTop: top, scrollLeft: left });
+  }
+  if (focused) {
+    const el = main.querySelector(`[data-key="${CSS.escape(focused)}"]`);
+    el?.focus({ preventScroll: true });
+    if (el?.type === "search") el.setSelectionRange(caret, caret);
+  }
+}
+
+function renderStart(error) {
+  state = null;
+  main.className = "start";
+  const input = h("input", { type: "file", id: "file", accept: ".json,application/json", class: "visually-hidden", onchange: () => read(input.files[0]) });
+  main.replaceChildren(
+    h("div", { class: "intro" },
+      h("h1", { tabindex: "-1" }, "Clean up duplicate logins"),
+      h("p", { class: "lead" }, "Open a Bitwarden export, review the duplicates, and take away a list of what to delete. Your vault isn't touched until you apply that yourself."),
+      h("label", { class: "drop", for: "file" },
+        input,
+        h("strong", {}, "Drop your export here"),
+        h("span", {}, "or choose a plain .json file")),
+      error && h("p", { class: "error", role: "alert" }, error),
+      h("button", { type: "button", class: "quiet", onclick: () => open(JSON.stringify(sampleVault()), "Made-up vault") }, "Try it with a made-up vault"),
+    ),
+    h("div", { class: "facts" },
+      h("section", {}, h("h2", {}, "Where your passwords go"),
+        h("p", {}, "Nowhere. This page is one file with no outside code. Its security policy blocks network requests, and it saves nothing. You can disconnect from the internet before opening your export.")),
+      h("section", {}, h("h2", {}, "Getting the export"),
+        h("p", {}, "In the Bitwarden web vault, open Tools, then Export. Make an encrypted export first as a backup, then a second one as plain .json for this page.")),
+      h("section", {}, h("h2", {}, "Afterwards"),
+        h("p", {}, "The plain export holds every password in readable form. Delete it with Shift+Delete as soon as you're done."))),
+  );
+  if (error) say(error);
+}
+
+function topBar() {
+  const total = state.groups.length;
+  const done = state.done.size;
+  return h("header", { class: "bar" },
+    h("div", { class: "file" },
+      h("h1", { tabindex: "-1" }, view === "finish" ? "Save your changes" : "Review duplicates"),
+      h("p", {}, `${state.fileName}, ${count(state.vault.logins.length, "login")}`)),
+    total > 0 && h("div", { class: "progress" },
+      h("progress", { max: total, value: done, "aria-label": "Groups decided" }),
+      h("span", {}, `${done} of ${total} decided`)),
+    h("div", { class: "actions" },
+      h("button", { type: "button", "data-key": "close", class: "quiet", onclick: closeFile }, "Close file"),
+      h("button", { type: "button", "data-key": "undo", class: "quiet", disabled: !state.undo.length, title: "Ctrl+Z", onclick: undo }, "Undo"),
+      view === "finish"
+        ? h("button", { type: "button", "data-key": "view", onclick: () => { view = "review"; render(); } }, "Back to review")
+        : h("button", { type: "button", "data-key": "view", class: done ? "primary" : "", disabled: !done, onclick: () => { view = "finish"; render(); main.querySelector("h1").focus(); } }, "Save changes")),
+  );
+}
+
+function closeFile() {
+  if (!state.saved && !confirm("Close this file? Your decisions haven't been downloaded.")) return;
+  renderStart();
+  main.querySelector("h1").focus();
+}
+
+function listPane() {
+  const groups = visible();
+  const choose = (tab) => { state.tab = tab; state.current = firstOf(visible()); render(); };
+  return h("nav", { class: "list-pane", "aria-label": "Duplicate groups" },
+    h("div", { class: "tabs" }, Object.entries(KINDS).map(([key, kind]) =>
+      h("button", { type: "button", "data-key": `tab-${key}`, "aria-pressed": String(state.tab === key), onclick: () => choose(key) },
+        h("span", {}, kind.tab), h("span", { class: "count" }, String((key === "done" ? inTab(key) : pending(key)).length))))),
+    h("input", { type: "search", "data-key": "search", placeholder: "Filter by name, site or username", "aria-label": "Filter groups", value: state.query, oninput: (e) => {
+      state.query = e.target.value;
+      if (!visible().some((g) => g.id === state.current)) state.current = firstOf(visible()) ?? visible()[0]?.id ?? null;
+      render();
+    } }),
+    state.tab === "exact" && groups.length > 0 && h("div", { class: "bulk" },
+      h("p", {}, "Nothing is lost here: each kept entry already has every detail of its copies."),
+      h("button", { type: "button", class: "primary", "data-key": "bulk", onclick: () => approveAll(groups) },
+        `Remove ${count(groups.reduce((n, g) => n + state.drafts.get(g.id).remove.size, 0), "exact copy", "exact copies")}`)),
+    h("ul", { class: "list", onkeydown: moveInList }, groups.length ? groups.map(listRow) : h("li", { class: "empty" }, state.query ? "No matches." : KINDS[state.tab].empty)),
+  );
+}
+
+function approveAll(groups) {
+  const removing = groups.reduce((n, g) => n + state.drafts.get(g.id).remove.size, 0);
+  decide(groups, `${count(removing, "exact copy", "exact copies")} marked for removal.`);
+}
+
+function listRow(group) {
+  const best = group.members[0];
+  const user = group.members.find((x) => x.username)?.username;
+  const decided = state.done.get(group.id);
+  const status = decided ? (decided.remove.length ? `Removing ${decided.remove.length}` : "Keeping all") : count(group.members.length, "entry", "entries");
+  return h("li", {}, h("button", {
+    type: "button", class: "row", "data-key": group.id, "aria-current": group.id === state.current ? "true" : null,
+    onclick: () => { state.current = group.id; narrowDetail = true; render(); if (matchMedia("(max-width: 860px)").matches) focusReview(); },
+  }, h("span", { class: "name" }, title(best)), h("span", { class: "status" }, decided && state.tab !== "done" && [h("span", { class: "tick", "aria-hidden": "true" }, "✓"), h("span", { class: "visually-hidden" }, "Decided: ")], status), h("span", { class: "user" }, user ?? "(no username)")));
+}
+
+function moveInList(event) {
+  const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
+  if (!step) return;
+  const groups = visible();
+  const next = groups[groups.findIndex((g) => g.id === state.current) + step];
+  if (!next) return;
+  event.preventDefault();
+  state.current = next.id;
+  render();
+  const row = main.querySelector(`[data-key="${CSS.escape(next.id)}"]`);
+  row.focus();
+  row.scrollIntoView({ block: "nearest" });
+}
+
+function detailPane() {
+  const group = state.groups.find((g) => g.id === state.current);
+  if (!group) return h("section", { id: "detail", class: "nothing" }, nothingLeft());
+  const decided = state.done.has(group.id);
+  const { kept, removed } = outcome(group);
+  const why = {
+    exact: "Same site, username and password.",
+    passwords: "The passwords differ. Try them on the site before you remove one. The newest date isn't proof: imported entries show the import date.",
+    possible: "These look related, but the site, username or details aren't quite the same.",
+  }[group.kind];
+  return h("section", { id: "detail", "data-group": group.id, "aria-label": "Compare entries" },
+    h("button", { type: "button", class: "quiet back", onclick: () => { narrowDetail = false; render(); } }, "Back to list"),
+    h("div", { class: "heading" },
+      h("div", {}, h("h2", { tabindex: "-1" }, title(group.members[0])), h("p", {}, why)),
+      h("button", { type: "button", "data-key": "reveal", "aria-pressed": String(state.revealed), onclick: () => { state.revealed = !state.revealed; render(); } },
+        state.revealed ? "Hide private details" : "Show private details")),
+    compareTable(group, decided),
+    outcomePanel(group, kept, removed, decided),
+    h("div", { class: "decide" }, decided
+      ? h("button", { type: "button", "data-key": "reopen", onclick: () => reopen(group) }, "Change this decision")
+      : [
+        removed.length > 0 && h("button", { type: "button", "data-key": "confirm", class: "primary", onclick: () => decide([group], `${count(removed.length, "entry", "entries")} marked for removal.`) },
+          `Remove ${count(removed.length, "entry", "entries")}`),
+        h("button", { type: "button", "data-key": "keep-all", class: removed.length ? "" : "primary", onclick: () => {
+          remember([group.id]);
+          const step = state.undo.pop();
+          state.drafts.get(group.id).remove.clear();
+          decide([group], "Keeping all entries.");
+          state.undo[state.undo.length - 1] = step;
+        } }, "Keep all"),
+        h("button", { type: "button", "data-key": "skip", class: "quiet", disabled: undecided(visible()).length < 2, onclick: () => {
+          const groups = undecided(visible());
+          state.current = groups[(groups.indexOf(group) + 1) % groups.length].id;
+          render();
+          focusReview();
+        } }, "Decide later"),
+      ]),
+  );
+}
+
+function nothingLeft() {
+  if (!state.groups.length) return [h("h2", { tabindex: "-1" }, "No duplicates found"), h("p", {}, "Every login in this export looks different from the others.")];
+  const next = ["exact", "passwords", "possible"].find((k) => pending(k).length);
+  if (state.query) return [h("h2", { tabindex: "-1" }, visible().length ? "All matches are decided" : "No matches"), h("p", {}, "Clear the filter to see all groups.")];
+  if (!next) return [h("h2", { tabindex: "-1" }, "Everything is decided"), h("p", {}, "Save your changes to get the deletion list or a cleaned file.")];
+  return [
+    h("h2", { tabindex: "-1" }, state.tab === "done" ? "Nothing decided yet" : `${KINDS[state.tab].tab}: done`),
+    h("button", { type: "button", class: "primary", onclick: () => { state.tab = next; state.current = firstOf(visible()); render(); focusReview(); } },
+      `Review ${KINDS[next].tab.toLowerCase()} (${pending(next).length})`),
+  ];
+}
+
+/** Letters show which hidden values are the same without revealing them. */
+function lettersFor(values) {
+  const distinct = [...new Set(values.filter(Boolean))];
+  return values.map((v) => (v ? String.fromCharCode(65 + (distinct.indexOf(v) % 26)) + (distinct.indexOf(v) >= 26 ? Math.floor(distinct.indexOf(v) / 26) : "") : ""));
+}
+
+function compareTable(group, decided) {
+  const draft = state.drafts.get(group.id);
+  const members = group.members;
+  const none = () => h("span", { class: "none" }, "None");
+  const secret = (noun, values, show, copy) => {
+    const letters = lettersFor(values);
+    const several = new Set(letters.filter(Boolean)).size > 1;
+    return values.map((value, i) => (!value ? none() : [
+      several && h("span", { class: "letter" }, `${noun} ${letters[i]}`),
+      h("span", { class: state.revealed ? "secret" : "secret hidden" }, state.revealed ? show(members[i]) : "••••••••"),
+      copy && h("button", { type: "button", class: "quiet small", "data-key": `copy-${members[i].uid}`, "aria-label": `Copy password ${several ? letters[i] : ""} of entry ${i + 1}`, onclick: () => copyText(value) }, "Copy"),
+    ]));
+  };
+  const plain = (read) => members.map((x) => read(x) || none());
+  const json = (list) => (list.length ? JSON.stringify(list) : "");
+  const rows = [
+    ["Username", members.map((x) => x.username.toLowerCase()), plain((x) => x.username)],
+    ["Password", members.map((x) => x.password), secret("Password", members.map((x) => x.password), (x) => x.password, true)],
+    ["Website", members.map((x) => [...x.hosts].sort().join()), members.map((x) => (x.uris.length ? h("span", { title: state.revealed ? x.uris.map((u) => u.uri).join("\n") : null }, hostText(x) || "(unreadable address)") : none()))],
+    ["Authenticator", members.map((x) => x.totp), secret("Code", members.map((x) => x.totp), (x) => x.totp)],
+    ["Passkey", members.map((x) => json(x.passkeys)), plain((x) => (x.passkeys.length ? "Yes" : ""))],
+    ["Notes", members.map((x) => x.notes), secret("Notes", members.map((x) => x.notes), (x) => x.notes)],
+    ["Custom fields", members.map((x) => json(x.fields)), secret("Fields", members.map((x) => json(x.fields)), (x) => x.fields.map((f) => `${f.name ?? ""}: ${f.value ?? ""}`).join("\n"))],
+    ["Old passwords", members.map((x) => json(x.history)), plain((x) => (x.history.length ? `${x.history.length} saved` : ""))],
+    ["Folder", members.map((x) => x.folderId), plain((x) => (x.folderId ? x.folder || "(unnamed)" : ""))],
+    ["Organization", members.map((x) => x.organizationId), plain((x) => (x.organizationId ? "Yes" : ""))],
+    ["Marks", members.map((x) => `${x.favorite}${x.reprompt}${x.archived}`), plain((x) => [x.favorite && "Favourite", x.reprompt && "Asks for master password", x.archived && "Archived"].filter(Boolean).join(", "))],
+    ["Last changed", members.map((x) => x.changed.slice(0, 10)), plain((x) => day(x.changed))],
+  ].filter(([label, keys]) => (label === "Marks" ? keys.some((k) => k.includes("true")) : keys.some(Boolean)));
+
+  return h("div", { class: "table-wrap", tabindex: "0", role: "region", "aria-label": "Side-by-side comparison" },
+    h("table", {},
+      h("thead", {}, h("tr", {}, h("td", {}), members.map((x, i) => {
+        const removing = draft.remove.has(x.uid);
+        return h("th", { scope: "col", class: removing ? "removing" : "" },
+          h("span", { class: "entry-name" }, title(x)),
+          h("fieldset", { class: "choice", disabled: decided },
+            h("legend", { class: "visually-hidden" }, `Entry ${i + 1}, ${title(x)}`),
+            [["Keep", false], ["Remove", true]].map(([label, value]) => {
+              const last = value && !removing && members.length - draft.remove.size === 1;
+              return h("label", { title: last ? "At least one entry has to stay" : null },
+                h("input", { type: "radio", name: `choice-${x.uid}`, "data-key": `choice-${x.uid}-${value}`, checked: removing === value, disabled: last, onchange: () => {
+                  value ? draft.remove.add(x.uid) : draft.remove.delete(x.uid);
+                  render();
+                } }), h("span", {}, label));
+            })));
+      }))),
+      h("tbody", {}, rows.map(([label, keys, cells]) => {
+        const differs = new Set(keys).size > 1;
+        return h("tr", { class: differs ? "differs" : "" },
+          h("th", { scope: "row" }, label, differs && h("span", { class: "visually-hidden" }, " (differs)")),
+          cells.map((cell, i) => h("td", { class: draft.remove.has(members[i].uid) ? "removing" : "" }, cell)));
+      }))));
+}
+
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    say("Password copied.");
+  } catch {
+    say("Copying is blocked by the browser. Show the private details and copy it by hand.");
+  }
+}
+
+function outcomePanel(group, kept, removed, decided) {
+  const draft = state.drafts.get(group.id);
+  const position = (x) => `entry ${group.members.indexOf(x) + 1}`;
+  if (!removed.length) return h("div", { class: "outcome" }, h("p", {}, `Nothing will be removed. All ${group.members.length} entries stay.`));
+  return h("div", { class: "outcome" }, removed.map(({ login, target, lost }) => {
+    const carriable = lost.filter((l) => l.canCarry);
+    const gone = lost.filter((l) => !l.canCarry || draft.skip.has(`${login.uid}:${l.key}`));
+    return h("div", { class: "effect" },
+      h("p", {}, h("strong", {}, `Removing ${position(login)}. `), lost.length ? `Compared with ${position(target)}, which stays:` : `Nothing is lost: ${position(target)} has the same details.`),
+      carriable.length > 0 && h("fieldset", { disabled: decided },
+        h("legend", {}, `Copy to ${position(target)}`),
+        carriable.map((l) => h("label", {},
+          h("input", { type: "checkbox", "data-key": `carry-${login.uid}-${l.key}`, checked: !draft.skip.has(`${login.uid}:${l.key}`), onchange: (e) => {
+            const key = `${login.uid}:${l.key}`;
+            e.target.checked ? draft.skip.delete(key) : draft.skip.add(key);
+            render();
+          } }), l.label))),
+      gone.length > 0 && h("p", { class: "lost" }, `Will be lost: ${gone.map((l) => (l.canCarry ? l.label : `${l.label} (${position(target)} keeps a different one)`)).join(", ")}.`));
+  }));
+}
+
+function finishView() {
+  const list = decisions();
+  const result = applyDecisions(state.vault, list);
+  const plan = buildPlan(state.vault, list);
+  const left = state.groups.length - state.done.size;
+  const crlf = (text) => text.replace(/\r?\n/g, "\r\n");
+  const removing = result.removed.length;
+  if (!removing) {
+    return h("div", { class: "result" }, h("h2", {}, "Nothing to remove"), h("p", {}, "You chose to keep every entry you've decided on so far, so there are no changes to save."));
+  }
+  return h("div", { class: "result" },
+    h("p", { class: "lead" }, `${count(removing, "entry", "entries")} to remove`, result.edited.length ? `, ${result.edited.length} to update.` : "."),
+    left > 0 && h("p", { class: "note" }, `${count(left, "group")} still undecided. Those entries stay exactly as they are.`),
+    h("div", { class: "options" },
+      h("section", {},
+        h("h2", {}, "Delete from your vault"),
+        h("p", {}, h("strong", {}, "Recommended. "), "You only touch the entries you chose, and Bitwarden keeps deleted items in its trash for 30 days."),
+        plan.scripted.length > 0 && [
+          h("p", {}, `${count(plan.scripted.length, "entry", "entries")} can go with a PowerShell script for the Bitwarden command-line app. It shows what it would do first, and only changes your vault when you add -Apply.`),
+          plan.copies.length > 0 && h("p", {}, `The script first copies the website addresses you ticked into ${count(plan.copies.length, "entry", "entries")}, and needs PowerShell 7.`),
+          h("button", { type: "button", class: "primary", "data-key": "script", onclick: () => download("bitwarden-delete-duplicates.ps1", crlf(makeScript(plan.automatic, plan.copies)), "text/plain") }, "Download script"),
+          h("p", { class: "small" }, "Windows blocks downloaded scripts. Before the first run, enter: Unblock-File .\\bitwarden-delete-duplicates.ps1"),
+        ],
+        plan.manual.length > 0 && h("p", {}, `${count(plan.manual.length, "entry needs", "entries need")} to be done by hand, because the script can't copy their details. The checklist says which.`),
+        h("button", { type: "button", "data-key": "checklist", onclick: () => download("bitwarden-checklist.txt", crlf(makeChecklist(plan)), "text/plain;charset=utf-8") }, "Download checklist"),
+        h("p", { class: "small" }, "Neither file contains passwords. The checklist does list sites and usernames.")),
+      h("section", {},
+        h("h2", {}, "Start over with a cleaned file"),
+        h("p", {}, "A new export with your removals and copied details already applied."),
+        h("ul", {},
+          h("li", {}, "You must empty your vault before importing it. Otherwise you'll get even more duplicates."),
+          h("li", {}, "File attachments, trash and shared items may not be in an export. Emptying the vault loses them for good."),
+          h("li", {}, "Keep an encrypted backup until you've checked the result.")),
+        h("button", { type: "button", "data-key": "cleaned", onclick: () => download("bitwarden-cleaned.json", JSON.stringify(result.data, null, 2), "application/json") }, "Download cleaned .json"),
+        h("p", { class: "small" }, "This file contains every password in readable form."))),
+    h("p", { class: "note" }, "When you're finished, delete the original export and any cleaned file with Shift+Delete, so they skip the Recycle Bin."),
+  );
+}
+
+// ---------- files and keys ----------
+
+async function read(file) {
+  if (!file) return;
+  if (state && !state.saved && !confirm("Open another file? Your decisions haven't been downloaded.")) return;
+  try {
+    open(await file.text(), file.name);
+  } catch (error) {
+    if (error instanceof DOMException) renderStart("The browser couldn't read that file. Try choosing it again.");
+    else throw error;
+  }
+}
+
+addEventListener("dragover", (e) => { e.preventDefault(); document.body.classList.add("dragging"); });
+addEventListener("dragleave", (e) => { if (!e.relatedTarget) document.body.classList.remove("dragging"); });
+addEventListener("drop", (e) => { e.preventDefault(); document.body.classList.remove("dragging"); read(e.dataTransfer.files[0]); });
+addEventListener("beforeunload", (e) => { if (state && !state.saved) e.preventDefault(); });
+addEventListener("keydown", (e) => {
+  if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "z" && !e.target.matches("input[type=search]")) {
+    e.preventDefault();
+    undo();
+  }
+});
+
+// ---------- made-up data ----------
+
+function sampleVault() {
+  let n = 0;
+  const make = (name, uri, username, password, changed, extra = {}) => {
+    const { totp = null, fido2Credentials = [], ...rest } = extra;
+    n += 1;
+    return {
+      id: `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`, type: 1, name, notes: null, favorite: false, fields: [], folderId: null,
+      organizationId: null, collectionIds: null, reprompt: 0, passwordHistory: null, creationDate: `${changed}T09:00:00.000Z`, revisionDate: `${changed}T09:00:00.000Z`,
+      login: { uris: uri ? [].concat(uri).map((u) => ({ match: null, uri: u })) : [], username, password, totp, fido2Credentials }, ...rest,
+    };
+  };
+  const me = "sam.rivers@example.com";
+  return {
+    encrypted: false,
+    folders: [{ id: "f0000000-0000-4000-8000-000000000001", name: "Imported" }],
+    items: [
+      make("GitHub", "https://github.com/login", me, "maple-Orbit-22", "2025-03-02", { totp: "JBSWY3DPEHPK3PXP" }),
+      make("github.com", "https://github.com/", me, "maple-Orbit-22", "2026-12-26"),
+      make("Spotify", "https://accounts.spotify.com/en/login", me, "tango!river9", "2024-07-11"),
+      make("accounts.spotify.com", "https://accounts.spotify.com/", me, "tango!river9", "2026-12-26"),
+      make("accounts.spotify.com", "https://accounts.spotify.com/", me, "tango!river9", "2026-12-26"),
+      make("Notion", "https://www.notion.so", me, "Quiet_lamp_41", "2024-01-20"),
+      make("notion.so", "https://notion.so/login", me, "Quiet_lamp_41", "2026-12-26"),
+      make("Library card", "https://citylibrary.example", "S-20419", "bookworm77", "2023-05-05", { notes: "PIN at the desk is the last four digits." }),
+      make("citylibrary.example", "https://citylibrary.example/account", "S-20419", "bookworm77", "2026-12-26", { totp: "KRSXG5CTMVRXEZLU" }),
+      make("Bookshop", "https://bookshop.example", me, "old-Password-1", "2021-02-14"),
+      make("bookshop.example", "https://bookshop.example/", me, "Newer-Password-8", "2024-10-03"),
+      make("bookshop.example", "https://bookshop.example/", me, "old-Password-1", "2026-12-26"),
+      make("Home router", "http://192.168.1.1", "admin", "router-key-5", "2022-08-19"),
+      make("192.168.1.1", "http://192.168.1.1/", "admin", "admin", "2026-12-26"),
+      make("Google", "https://accounts.google.com", me, "Lantern#Sky3", "2025-06-30", { fido2Credentials: [{ credentialId: "sample", rpId: "google.com" }] }),
+      make("Gmail", "https://mail.google.com", me, "Lantern#Sky3", "2023-11-12", { fields: [{ name: "Recovery word", value: "heron", type: 0 }] }),
+      make("Forum", "https://forum.example", "", "pebble-19", "2020-09-01"),
+      make("forum.example", "https://forum.example/", "samr", "pebble-19", "2026-12-26"),
+      make("Train tickets", "https://rail.example", me, "Window-Seat-6", "2025-01-09"),
+      make("Wi-Fi at home", "", "", "only-one-of-these", "2024-04-04"),
+      { id: "00000000-0000-4000-8000-0000000000ff", type: 2, name: "Alarm instructions", notes: "Made-up note", secureNote: { type: 0 } },
+    ],
+  };
+}
+
+render();
+</script>
+</body>
+</html>
