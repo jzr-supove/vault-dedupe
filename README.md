@@ -55,3 +55,7 @@ npm run build   # writes vault-dedupe.html from src/
 ```
 
 [SPEC.md](SPEC.md) describes the matching rules and the script's safety checks.
+
+## License
+
+[MIT](LICENSE)
