@@ -1,7 +1,10 @@
 # Vault Dedupe
 
 Finds duplicate logins in a Bitwarden export and helps you decide which to keep. It is one HTML file that runs
-offline in your browser.
+entirely in your browser.
+
+**Open it at [jzr-supove.github.io/vault-dedupe](https://jzr-supove.github.io/vault-dedupe/)**, or download
+[vault-dedupe.html](vault-dedupe.html) to use it offline.
 
 Unofficial: not made by or connected to Bitwarden.
 
@@ -16,7 +19,8 @@ An unencrypted export holds every password in plain text. Delete it permanently 
 ## Use
 
 1. In Bitwarden, export your vault as `.json` (not the encrypted kind).
-2. Download `vault-dedupe.html`, open it and drop the export on it. There is also a made-up sample to try first.
+2. Open the page and drop the export on it. You can disconnect from the internet first. There is also a made-up
+   sample to try.
 3. Review the groups. Exact duplicates can be approved in one go. For the rest, choose what to keep and which
    details to copy across.
 4. Pick a result:
@@ -53,6 +57,8 @@ No dependencies. The tests need Node.js; the script tests also need PowerShell 7
 npm test
 npm run build   # writes vault-dedupe.html from src/
 ```
+
+Every push to `main` runs the tests and, if they pass, publishes `vault-dedupe.html` to GitHub Pages.
 
 [SPEC.md](SPEC.md) describes the matching rules and the script's safety checks.
 

@@ -2,13 +2,14 @@
 
 One self-contained HTML file that finds duplicate logins in a plain Bitwarden `.json` export, lets the
 user review them, and produces (a) a deletion script plus checklist, or (b) a cleaned `.json`.
-Runs from `file://`, makes no network requests, stores nothing, never changes the input file.
+Runs from `file://` or GitHub Pages, makes no network requests, stores nothing, never changes the input file.
 Unofficial; no Bitwarden branding.
 
 ## Files
 - `src/core.js`: pure logic, ES module, no DOM, no dependencies. All functions below are named exports.
 - `src/app.js`, `src/style.css`, `src/page.html`: interface.
 - `build.mjs`: writes `vault-dedupe.html` with everything inlined and a CSP that allows only those hashes.
+- `.github/workflows/pages.yml`: tests every push, then publishes only `vault-dedupe.html`, as `index.html`.
 - `test/core.test.mjs`: `node --test` tests of `src/core.js`.
 - `test/script.test.mjs`: runs the generated script against a fake `bw`. The real one is never on its PATH.
 
@@ -127,4 +128,4 @@ and the tab counts what is left; one-click approval for `exact` groups; undo; un
 ever inserted as text, never as HTML.
 
 ## Later, not in this version
-Password-protected exports; a hosted copy of the page.
+Password-protected exports.
